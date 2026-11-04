@@ -104,12 +104,14 @@ public sealed class CursorUsageClient
 
         try
         {
-            var auth = TryReadAuth();
-            if (auth is null)
+            var authResult = ReadAuth();
+            if (authResult.Auth is null)
             {
+                Debug.WriteLine($"[CursorUsageClient] GetUsageAsync: {authResult.Error}");
                 return null;
             }
 
+            var auth = authResult.Auth;
             var stripe = await GetJsonAsync("/api/auth/stripe", auth, cancellationToken).ConfigureAwait(false);
             var (isTeamMember, teamId) = ParseStripeTeamInfo(stripe);
 
@@ -197,16 +199,17 @@ public sealed class CursorUsageClient
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         try
         {
-            var auth = TryReadAuth();
-            if (auth is null)
+            var authResult = ReadAuth();
+            if (authResult.Auth is null)
             {
                 return new DashboardState
                 {
                     GeneratedAt = now,
-                    Error = "Could not find Cursor auth token. Please sign in to Cursor.",
+                    Error = authResult.Error ?? "Could not read Cursor auth. Please sign in to Cursor.",
                 };
             }
 
+            var auth = authResult.Auth;
             var stripe = await GetJsonAsync("/api/auth/stripe", auth, cancellationToken).ConfigureAwait(false);
             var (isTeamMember, teamId) = ParseStripeTeamInfo(stripe);
 
@@ -753,8 +756,22 @@ public sealed class CursorUsageClient
         public string? Email { get; }
     }
 
-    /// <summary>Reads the Cursor desktop app's cached access token straight out of its local SQLite state database.</summary>
-    public static CursorAuth? TryReadAuth()
+    public sealed class CursorAuthReadResult
+    {
+        public CursorAuthReadResult(CursorAuth? auth, string? error)
+        {
+            Auth = auth;
+            Error = error;
+        }
+
+        public CursorAuth? Auth { get; }
+
+        /// <summary>User-facing message when <see cref="Auth"/> is null.</summary>
+        public string? Error { get; }
+    }
+
+    /// <summary>Reads the Cursor desktop app's cached access token from its local SQLite state database.</summary>
+    public static CursorAuthReadResult ReadAuth()
     {
         var dbPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -762,65 +779,135 @@ public sealed class CursorUsageClient
 
         if (!File.Exists(dbPath))
         {
-            Debug.WriteLine($"[CursorUsageClient] Cursor state database not found at {dbPath}");
-            return null;
+            var message =
+                "Cursor state database not found. Run Cursor signed in under this Windows user " +
+                $"(expected: {dbPath}), or launch this app without \"Run as administrator\" if Cursor runs as your normal user.";
+            Debug.WriteLine($"[CursorUsageClient] {message}");
+            return new CursorAuthReadResult(null, message);
         }
 
-        var connectionString = new SqliteConnectionStringBuilder
+        try
         {
-            DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadOnly,
-        }.ToString();
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = dbPath,
+                Mode = SqliteOpenMode.ReadOnly,
+            }.ToString();
 
-        using var connection = new SqliteConnection(connectionString);
-        connection.Open();
+            using var connection = new SqliteConnection(connectionString);
+            connection.Open();
 
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT key, value FROM ItemTable WHERE key IN ('cursorAuth/accessToken', 'cursorAuth/cachedEmail')";
-        using var reader = command.ExecuteReader();
-        string? jwt = null;
-        string? email = null;
-        while (reader.Read())
-        {
-            var key = reader.GetString(0);
-            var val = reader.IsDBNull(1) ? null : reader.GetString(1);
-            if (key == "cursorAuth/accessToken") jwt = val;
-            else if (key == "cursorAuth/cachedEmail") email = val;
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                "SELECT key, value FROM ItemTable WHERE key IN ('cursorAuth/accessToken', 'cursorAuth/cachedEmail')";
+            using var reader = command.ExecuteReader();
+            string? jwt = null;
+            string? email = null;
+            while (reader.Read())
+            {
+                var key = reader.GetString(0);
+                var val = reader.IsDBNull(1) ? null : reader.GetString(1);
+                if (key == "cursorAuth/accessToken")
+                {
+                    jwt = NormalizeStoredAuthValue(val);
+                }
+                else if (key == "cursorAuth/cachedEmail")
+                {
+                    email = NormalizeStoredAuthValue(val);
+                }
+            }
+
+            if (jwt is null || jwt.Length == 0)
+            {
+                const string message =
+                    "No Cursor auth token in local storage. In Cursor, sign out and sign in again, then refresh this dashboard.";
+                Debug.WriteLine($"[CursorUsageClient] {message} (key cursorAuth/accessToken missing or empty in {dbPath})");
+                return new CursorAuthReadResult(null, message);
+            }
+
+            if (!CursorAuthTokenCodec.TryDecryptStoredToken(jwt, out var decryptedJwt, out var decryptError))
+            {
+                Debug.WriteLine($"[CursorUsageClient] Token decrypt failed: {decryptError}");
+                return new CursorAuthReadResult(null, decryptError);
+            }
+
+            jwt = decryptedJwt!;
+
+            var userId = ExtractUserIdFromJwt(jwt);
+            if (userId is null)
+            {
+                const string message =
+                    "Cursor auth token could not be parsed (missing user id). Sign out and sign in again in Cursor, or update after a Cursor upgrade.";
+                Debug.WriteLine($"[CursorUsageClient] {message} (JWT length={jwt.Length})");
+                return new CursorAuthReadResult(null, message);
+            }
+
+            return new CursorAuthReadResult(new CursorAuth(userId, $"{userId}%3A%3A{jwt}", email), null);
         }
-
-        if (jwt is null || jwt.Length == 0)
+        catch (Exception ex)
         {
-            Debug.WriteLine("[CursorUsageClient] No cached accessToken found in Cursor state database");
-            return null;
+            var message =
+                $"Could not read Cursor state database ({ex.GetType().Name}). Quit Cursor briefly and try again, or sign in to Cursor again.";
+            Debug.WriteLine($"[CursorUsageClient] ReadAuth failed: {ex}");
+            return new CursorAuthReadResult(null, message);
         }
-
-        var userId = ExtractUserIdFromJwt(jwt);
-        if (userId is null)
-        {
-            return null;
-        }
-
-        return new CursorAuth(userId, $"{userId}%3A%3A{jwt}", email);
     }
+
+    /// <summary>ItemTable values are often JSON-encoded strings (VS Code / Cursor globalStorage).</summary>
+    internal static string? NormalizeStoredAuthValue(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = raw!.Trim();
+        if (trimmed.Length >= 2 && trimmed[0] == '"' && trimmed[trimmed.Length - 1] == '"')
+        {
+            try
+            {
+                return JsonSerializer.Deserialize<string>(trimmed);
+            }
+            catch (JsonException)
+            {
+                return trimmed.Substring(1, trimmed.Length - 2);
+            }
+        }
+
+        return trimmed;
+    }
+
+    /// <inheritdoc cref="ReadAuth"/>
+    public static CursorAuth? TryReadAuth() => ReadAuth().Auth;
 
     private static string? ExtractUserIdFromJwt(string jwt)
     {
         var parts = jwt.Split('.');
         if (parts.Length < 2)
         {
+            Debug.WriteLine("[CursorUsageClient] JWT has fewer than 2 segments");
             return null;
         }
 
-        var payloadJson = DecodeBase64Url(parts[1]);
-        using var payload = JsonDocument.Parse(payloadJson);
-        var subject = payload.RootElement.TryGetProperty("sub", out var sub) ? sub.GetString() : null;
-        if (subject is null || subject.Length == 0)
+        try
         {
+            var payloadJson = DecodeBase64Url(parts[1]);
+            using var payload = JsonDocument.Parse(payloadJson);
+            var subject = payload.RootElement.TryGetProperty("sub", out var sub) ? sub.GetString() : null;
+            if (subject is null || subject.Length == 0)
+            {
+                Debug.WriteLine("[CursorUsageClient] JWT payload missing sub claim");
+                return null;
+            }
+
+            var segments = subject.Split('|');
+            return segments.Length > 1 ? segments[1] : subject;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[CursorUsageClient] Failed to parse JWT payload: {ex.Message}");
             return null;
         }
-
-        var segments = subject.Split('|');
-        return segments.Length > 1 ? segments[1] : subject;
     }
 
     private static string DecodeBase64Url(string input)

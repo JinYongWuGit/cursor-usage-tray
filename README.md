@@ -135,7 +135,7 @@ dotnet test -c Release
 
 | Item | Location | Purpose |
 | :--- | :--- | :--- |
-| **Cursor Auth Source** | `%APPDATA%\Cursor\User\globalStorage\state.vscdb` | Read-only access to Cursor's local session token. |
+| **Cursor Auth Source** | `%APPDATA%\Cursor\User\globalStorage\state.vscdb` (+ `%APPDATA%\Cursor\Local State` on Windows when tokens are encrypted) | Read-only session token; decrypts `cursor-safe-storage:v1:` via DPAPI + AES-GCM on Windows (net10 and net48). |
 | **User Settings** | `%LOCALAPPDATA%\CursorUsageTray\settings.json` | Stores refresh intervals, opacity, and auto-start settings. |
 | **Usage Cache** | `%LOCALAPPDATA%\CursorUsageTray\cache.json` | Caches last fetched usage for instant startup display. |
 | **CursorBench Cache** | `%LOCALAPPDATA%\CursorUsageTray\cursorbench-cache.json` | Caches fetched benchmark data. |
