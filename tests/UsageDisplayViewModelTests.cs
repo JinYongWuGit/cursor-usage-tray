@@ -33,7 +33,7 @@ public sealed class UsageDisplayViewModelTests
     [InlineData("0.5", false)]
     [InlineData("99.9", false)]
     [InlineData("100", true)]
-    [InlineData("1,250", false)]
+    [InlineData("1250", false)]
     [InlineData("--", true)]
     public void RenderIconProducesValidIcon(string text, bool isPaused)
     {
@@ -207,7 +207,7 @@ public sealed class UsageDisplayViewModelTests
         Assert.Equal("100", viewModel.IconText);
 
         viewModel.ApplyUsage(1250m, 2000m);
-        Assert.Equal("1,250", viewModel.IconText);
+        Assert.Equal("1250", viewModel.IconText);
     }
 
     [Fact]

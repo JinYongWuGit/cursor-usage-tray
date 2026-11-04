@@ -216,7 +216,7 @@ public sealed class UsageDisplayViewModel : INotifyPropertyChanged
                 return Used.ToString("0.0", CultureInfo.InvariantCulture);
             }
 
-            return Used.ToString("#,##0", CultureInfo.InvariantCulture);
+            return Used.ToString("0", CultureInfo.InvariantCulture);
         }
     }
 
