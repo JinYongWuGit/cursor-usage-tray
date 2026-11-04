@@ -56,6 +56,13 @@ public sealed class UsageDisplayViewModelTests
     }
 
     [Fact]
+    public void ResolveTextOutlineColorReturnsContrastHaloForPrimary()
+    {
+        Assert.Equal(System.Drawing.Color.FromArgb(235, 12, 12, 16), TrayIconService.ResolveTextOutlineColor(System.Drawing.Color.White));
+        Assert.Equal(System.Drawing.Color.FromArgb(175, 255, 255, 255), TrayIconService.ResolveTextOutlineColor(System.Drawing.Color.Black));
+    }
+
+    [Fact]
     public void ResolveFractionTextColorReturnsMutedCompanionForPrimary()
     {
         Assert.Equal(System.Drawing.Color.FromArgb(210, 210, 210), TrayIconService.ResolveFractionTextColor(System.Drawing.Color.White));

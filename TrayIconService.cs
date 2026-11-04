@@ -367,23 +367,26 @@ public sealed class TrayIconService : IDisposable
         // Windows reserves a fixed square slot per tray icon (there's no public API for a wide,
         // clock-style text item), so render at a larger canvas and fill it edge-to-edge for legibility.
         const int iconSize = 64;
-        const int renderSize = iconSize * 2;
+        const int supersample = 4;
+        const int renderSize = iconSize * supersample;
         var textColor = ResolveTextColor(colorPreference);
+        var outlineWidth = 1.25f * supersample;
 
         using var renderBitmap = new Bitmap(renderSize, renderSize);
         using (var renderGraphics = Graphics.FromImage(renderBitmap))
         {
             renderGraphics.Clear(Color.Transparent);
             renderGraphics.SmoothingMode = SmoothingMode.AntiAlias;
-            renderGraphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            renderGraphics.CompositingQuality = CompositingQuality.HighQuality;
+            renderGraphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            renderGraphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
-            using var primaryBrush = new SolidBrush(textColor);
             using var layout = CreateOptimizedTextPaths(text, renderSize);
-            renderGraphics.FillPath(primaryBrush, layout.Primary);
+            FillTrayGlyphs(renderGraphics, layout.Primary, textColor, textColor, outlineWidth);
             if (layout.Secondary is not null)
             {
-                using var fractionBrush = new SolidBrush(ResolveFractionTextColor(textColor));
-                renderGraphics.FillPath(fractionBrush, layout.Secondary);
+                var fractionColor = ResolveFractionTextColor(textColor);
+                FillTrayGlyphs(renderGraphics, layout.Secondary, fractionColor, textColor, outlineWidth * 0.85f);
             }
         }
 
@@ -392,6 +395,7 @@ public sealed class TrayIconService : IDisposable
         {
             graphics.Clear(Color.Transparent);
             graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.CompositingQuality = CompositingQuality.HighQuality;
             graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
             graphics.SmoothingMode = SmoothingMode.HighQuality;
             graphics.DrawImage(renderBitmap, new Rectangle(0, 0, iconSize, iconSize));
@@ -456,6 +460,54 @@ public sealed class TrayIconService : IDisposable
         return new Font("Segoe UI", sizePx, FontStyle.Bold, GraphicsUnit.Pixel);
     }
 
+    /// <summary>Contrast halo for glyph edges against varied taskbar backgrounds.</summary>
+    public static Color ResolveTextOutlineColor(Color textColor)
+    {
+        if (textColor == Color.White)
+        {
+            return Color.FromArgb(235, 12, 12, 16);
+        }
+
+        if (textColor == Color.Black)
+        {
+            return Color.FromArgb(175, 255, 255, 255);
+        }
+
+        var inverse = Color.FromArgb(textColor.A, 255 - textColor.R, 255 - textColor.G, 255 - textColor.B);
+        return Color.FromArgb(200, inverse.R, inverse.G, inverse.B);
+    }
+
+    private static void FillTrayGlyphs(Graphics graphics, GraphicsPath path, Color fill, Color textColor, float outlineWidth)
+    {
+        using var outlinePen = new Pen(ResolveTextOutlineColor(textColor), outlineWidth)
+        {
+            LineJoin = LineJoin.Round,
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+        };
+        graphics.DrawPath(outlinePen, path);
+        using var fillBrush = new SolidBrush(fill);
+        graphics.FillPath(fillBrush, path);
+    }
+
+    private const float HorizontalTrackingScale = 0.96f;
+
+    private static void ApplyHorizontalTracking(GraphicsPath path, float scaleX, RectangleF anchorBounds)
+    {
+        if (scaleX >= 0.999f)
+        {
+            return;
+        }
+
+        var centerX = anchorBounds.X + anchorBounds.Width / 2f;
+        var centerY = anchorBounds.Y + anchorBounds.Height / 2f;
+        using var matrix = new Matrix();
+        matrix.Translate(centerX, centerY);
+        matrix.Scale(scaleX, 1f);
+        matrix.Translate(-centerX, -centerY);
+        path.Transform(matrix);
+    }
+
     /// <summary>Muted companion color for the decimal portion (includes the dot).</summary>
     public static Color ResolveFractionTextColor(Color primary)
     {
@@ -503,8 +555,8 @@ public sealed class TrayIconService : IDisposable
         }
 
         var dotIndex = text.IndexOf('.');
-        float maxW = size - 1f;
-        float maxH = size - 1f;
+        float maxW = size;
+        float maxH = size;
         var minFontPx = Math.Max(12f, size * 0.09f);
 
         for (float f = size * 0.92f; f >= minFontPx; f -= 1f)
@@ -536,6 +588,13 @@ public sealed class TrayIconService : IDisposable
                 combined.AddPath(intPath, false);
                 combined.AddPath(fracPath, false);
                 var b = combined.GetBounds();
+                ApplyHorizontalTracking(intPath, HorizontalTrackingScale, b);
+                ApplyHorizontalTracking(fracPath, HorizontalTrackingScale, b);
+
+                combined.Reset();
+                combined.AddPath(intPath, false);
+                combined.AddPath(fracPath, false);
+                b = combined.GetBounds();
                 if ((b.Width <= maxW && b.Height <= maxH) || f <= minFontPx)
                 {
                     using (var centerMatrix = new Matrix())
@@ -557,6 +616,8 @@ public sealed class TrayIconService : IDisposable
             var candidate = new GraphicsPath();
             candidate.AddString(text, font.FontFamily, (int)font.Style, f, PointF.Empty, format);
             var bounds = candidate.GetBounds();
+            ApplyHorizontalTracking(candidate, HorizontalTrackingScale, bounds);
+            bounds = candidate.GetBounds();
             if ((bounds.Width <= maxW && bounds.Height <= maxH) || f <= minFontPx)
             {
                 using (var centerMatrix = new Matrix())
