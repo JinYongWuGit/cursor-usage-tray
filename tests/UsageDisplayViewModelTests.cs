@@ -374,6 +374,16 @@ public sealed class UsageDisplayViewModelTests
     }
 
     [Fact]
+    public void UserSettingsDefaultsStartWithWindowsToEnabled()
+    {
+        Assert.True(new UserSettings().StartWithWindows);
+
+        var missingPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"user_settings_missing_{System.Guid.NewGuid()}.json");
+        var loaded = UserSettings.Load(missingPath);
+        Assert.True(loaded.StartWithWindows);
+    }
+
+    [Fact]
     public void UserSettingsSavesAndLoadsStartWithWindows()
     {
         var tempFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"user_settings_autostart_{System.Guid.NewGuid()}.json");

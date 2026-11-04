@@ -19,7 +19,7 @@ public sealed class UserSettings
 
     public double WindowOpacity { get; set; } = 0.85;
 
-    public bool StartWithWindows { get; set; } = false;
+    public bool StartWithWindows { get; set; } = true;
 
     public TrayIconColor TrayColor { get; set; } = TrayIconColor.Auto;
 
