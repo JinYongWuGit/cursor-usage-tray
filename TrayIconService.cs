@@ -366,24 +366,41 @@ public sealed class TrayIconService : IDisposable
     {
         // Windows reserves a fixed square slot per tray icon (there's no public API for a wide,
         // clock-style text item), so render at a larger canvas and fill it edge-to-edge for legibility.
-        const int size = 64;
-        using var bitmap = new Bitmap(size, size);
+        const int iconSize = 64;
+        const int renderSize = iconSize * 2;
+        var textColor = ResolveTextColor(colorPreference);
+
+        using var renderBitmap = new Bitmap(renderSize, renderSize);
+        using (var renderGraphics = Graphics.FromImage(renderBitmap))
+        {
+            renderGraphics.Clear(Color.Transparent);
+            renderGraphics.SmoothingMode = SmoothingMode.AntiAlias;
+            renderGraphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            using var primaryBrush = new SolidBrush(textColor);
+            using var layout = CreateOptimizedTextPaths(text, renderSize);
+            renderGraphics.FillPath(primaryBrush, layout.Primary);
+            if (layout.Secondary is not null)
+            {
+                using var fractionBrush = new SolidBrush(ResolveFractionTextColor(textColor));
+                renderGraphics.FillPath(fractionBrush, layout.Secondary);
+            }
+        }
+
+        using var bitmap = new Bitmap(iconSize, iconSize);
         using (var graphics = Graphics.FromImage(bitmap))
         {
             graphics.Clear(Color.Transparent);
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-
-            var textColor = ResolveTextColor(colorPreference);
-            using var brush = new SolidBrush(textColor);
-            using var path = CreateOptimizedTextPath(text, size);
-            graphics.FillPath(brush, path);
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            graphics.SmoothingMode = SmoothingMode.HighQuality;
+            graphics.DrawImage(renderBitmap, new Rectangle(0, 0, iconSize, iconSize));
 
             if (isPaused)
             {
                 // Draw a sleek pause indicator: amber dot in top-right corner with two pause bars
                 const float dotSize = 14f;
-                float dotX = size - dotSize - 1f;
+                float dotX = iconSize - dotSize - 1f;
                 const float dotY = 1f;
                 using var dotBrush = new SolidBrush(Color.FromArgb(245, 158, 11)); // Amber 500
                 var borderColor = textColor == Color.White ? Color.FromArgb(30, 30, 30) : Color.White;
@@ -409,22 +426,90 @@ public sealed class TrayIconService : IDisposable
         }
     }
 
-    private static GraphicsPath CreateOptimizedTextPath(string text, int size)
+    private static readonly string[] TrayFontCandidates =
+    [
+        "Bahnschrift SemiBold SemiCondensed",
+        "Bahnschrift SemiCondensed",
+        "Arial Narrow",
+        "Segoe UI",
+    ];
+
+    private static Font CreateTrayFont(float sizePx)
     {
-        var path = new GraphicsPath();
+        foreach (var name in TrayFontCandidates)
+        {
+            try
+            {
+                using var probe = new Font(name, sizePx, FontStyle.Bold, GraphicsUnit.Pixel);
+                if (name == "Segoe UI"
+                    || string.Equals(probe.FontFamily.Name, name, StringComparison.OrdinalIgnoreCase)
+                    || probe.FontFamily.Name.StartsWith("Bahnschrift", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new Font(probe.FontFamily, sizePx, FontStyle.Bold, GraphicsUnit.Pixel);
+                }
+            }
+            catch (ArgumentException)
+            {
+            }
+        }
+
+        return new Font("Segoe UI", sizePx, FontStyle.Bold, GraphicsUnit.Pixel);
+    }
+
+    /// <summary>Muted companion color for the decimal portion (includes the dot).</summary>
+    public static Color ResolveFractionTextColor(Color primary)
+    {
+        if (primary == Color.White)
+        {
+            return Color.FromArgb(210, 210, 210);
+        }
+
+        if (primary == Color.Black)
+        {
+            return Color.FromArgb(110, 110, 110);
+        }
+
+        return Color.FromArgb(
+            primary.A,
+            (int)(primary.R * 0.55f),
+            (int)(primary.G * 0.55f),
+            (int)(primary.B * 0.55f));
+    }
+
+    private readonly struct TrayIconTextPaths : IDisposable
+    {
+        public TrayIconTextPaths(GraphicsPath primary, GraphicsPath? secondary = null)
+        {
+            Primary = primary;
+            Secondary = secondary;
+        }
+
+        public GraphicsPath Primary { get; }
+        public GraphicsPath? Secondary { get; }
+
+        public void Dispose()
+        {
+            Primary.Dispose();
+            Secondary?.Dispose();
+        }
+    }
+
+    private static TrayIconTextPaths CreateOptimizedTextPaths(string text, int size)
+    {
+        var primary = new GraphicsPath();
         if (string.IsNullOrWhiteSpace(text))
         {
-            return path;
+            return new TrayIconTextPaths(primary);
         }
 
         var dotIndex = text.IndexOf('.');
-        float maxW = size - 2f;
-        float maxH = size - 4f;
+        float maxW = size - 1f;
+        float maxH = size - 1f;
+        var minFontPx = Math.Max(12f, size * 0.09f);
 
-        for (float f = size * 0.85f; f >= 12f; f -= 1f)
+        for (float f = size * 0.92f; f >= minFontPx; f -= 1f)
         {
-            var candidate = new GraphicsPath();
-            using var font = new Font("Segoe UI", f, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var font = CreateTrayFont(f);
             using var format = new StringFormat(StringFormat.GenericTypographic);
 
             if (dotIndex > 0)
@@ -432,41 +517,73 @@ public sealed class TrayIconService : IDisposable
                 var intPart = text.Substring(0, dotIndex);
                 var fracPart = text.Substring(dotIndex);
 
-                candidate.AddString(intPart, font.FontFamily, (int)font.Style, f, PointF.Empty, format);
-                var intBounds = candidate.GetBounds();
+                var intPath = new GraphicsPath();
+                intPath.AddString(intPart, font.FontFamily, (int)font.Style, f, PointF.Empty, format);
+                var intBounds = intPath.GetBounds();
 
-                using var fracPath = new GraphicsPath();
+                var fracPath = new GraphicsPath();
                 fracPath.AddString(fracPart, font.FontFamily, (int)font.Style, f, PointF.Empty, format);
                 var fracBounds = fracPath.GetBounds();
 
-                // Tighten spacing: tuck the dot closer to the preceding digit to eliminate wide blank gaps
                 float shiftX = intBounds.Right - fracBounds.Left - (f * 0.08f);
-                using var shiftMatrix = new Matrix();
-                shiftMatrix.Translate(shiftX, 0);
-                fracPath.Transform(shiftMatrix);
+                using (var shiftMatrix = new Matrix())
+                {
+                    shiftMatrix.Translate(shiftX, 0);
+                    fracPath.Transform(shiftMatrix);
+                }
 
-                candidate.AddPath(fracPath, false);
-            }
-            else
-            {
-                candidate.AddString(text, font.FontFamily, (int)font.Style, f, PointF.Empty, format);
+                using var combined = new GraphicsPath();
+                combined.AddPath(intPath, false);
+                combined.AddPath(fracPath, false);
+                var b = combined.GetBounds();
+                if ((b.Width <= maxW && b.Height <= maxH) || f <= minFontPx)
+                {
+                    using (var centerMatrix = new Matrix())
+                    {
+                        centerMatrix.Translate((size - b.Width) / 2f - b.X, (size - b.Height) / 2f - b.Y);
+                        intPath.Transform(centerMatrix);
+                        fracPath.Transform(centerMatrix);
+                    }
+
+                    primary.Dispose();
+                    return new TrayIconTextPaths(intPath, fracPath);
+                }
+
+                intPath.Dispose();
+                fracPath.Dispose();
+                continue;
             }
 
-            var b = candidate.GetBounds();
-            if ((b.Width <= maxW && b.Height <= maxH) || f <= 12f)
+            var candidate = new GraphicsPath();
+            candidate.AddString(text, font.FontFamily, (int)font.Style, f, PointF.Empty, format);
+            var bounds = candidate.GetBounds();
+            if ((bounds.Width <= maxW && bounds.Height <= maxH) || f <= minFontPx)
             {
-                // Optical and geometric centering based on actual ink bounds
-                using var centerMatrix = new Matrix();
-                centerMatrix.Translate((size - b.Width) / 2f - b.X, (size - b.Height) / 2f - b.Y);
-                candidate.Transform(centerMatrix);
-                return candidate;
+                using (var centerMatrix = new Matrix())
+                {
+                    centerMatrix.Translate((size - bounds.Width) / 2f - bounds.X, (size - bounds.Height) / 2f - bounds.Y);
+                    candidate.Transform(centerMatrix);
+                }
+
+                primary.Dispose();
+                return new TrayIconTextPaths(candidate);
             }
 
             candidate.Dispose();
         }
 
-        path.AddString(text, FontFamily.GenericSansSerif, (int)FontStyle.Bold, 12f, PointF.Empty, StringFormat.GenericTypographic);
-        return path;
+        using (var fallbackFont = CreateTrayFont(minFontPx))
+        {
+            primary.AddString(
+                text,
+                fallbackFont.FontFamily,
+                (int)fallbackFont.Style,
+                minFontPx,
+                PointF.Empty,
+                StringFormat.GenericTypographic);
+        }
+
+        return new TrayIconTextPaths(primary);
     }
 
     public void Dispose()

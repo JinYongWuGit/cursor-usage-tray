@@ -56,6 +56,13 @@ public sealed class UsageDisplayViewModelTests
     }
 
     [Fact]
+    public void ResolveFractionTextColorReturnsMutedCompanionForPrimary()
+    {
+        Assert.Equal(System.Drawing.Color.FromArgb(210, 210, 210), TrayIconService.ResolveFractionTextColor(System.Drawing.Color.White));
+        Assert.Equal(System.Drawing.Color.FromArgb(110, 110, 110), TrayIconService.ResolveFractionTextColor(System.Drawing.Color.Black));
+    }
+
+    [Fact]
     public void ResolveTextColorReturnsExpectedColorForExplicitPreferences()
     {
         Assert.Equal(System.Drawing.Color.White, TrayIconService.ResolveTextColor(TrayIconColor.White));
