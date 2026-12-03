@@ -23,6 +23,8 @@ public sealed class UserSettings
 
     public TrayIconColor TrayColor { get; set; } = TrayIconColor.Auto;
 
+    public bool ShowDecimal { get; set; } = false;
+
     public static string SettingsFilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "CursorUsageTray",

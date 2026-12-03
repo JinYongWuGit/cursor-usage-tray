@@ -16,6 +16,7 @@ public sealed class UsageDisplayViewModel : INotifyPropertyChanged
     private bool isExpanded;
     private bool isInitialized;
     private bool isMonitoringPaused;
+    private bool showDecimal;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -205,13 +206,26 @@ public sealed class UsageDisplayViewModel : INotifyPropertyChanged
 
     public string LimitText => IsInitialized ? $"/ {Limit:$0}" : "";
 
+    /// <summary>When true, the tray icon shows one decimal digit for amounts under 100 (e.g. "19.7"). Off by default.</summary>
+    public bool ShowDecimal
+    {
+        get => showDecimal;
+        set
+        {
+            if (showDecimal == value) return;
+            showDecimal = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(IconText));
+        }
+    }
+
     public string IconText
     {
         get
         {
             if (!IsInitialized) return "--";
 
-            if (Used < 100m)
+            if (ShowDecimal && Used < 100m)
             {
                 return Used.ToString("0.0", CultureInfo.InvariantCulture);
             }

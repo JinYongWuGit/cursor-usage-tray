@@ -50,12 +50,14 @@ public sealed class TrayIconService : IDisposable
         double initialOpacity,
         bool initialStartWithWindows,
         TrayIconColor initialColor,
+        bool initialShowDecimal,
         Action showWindow,
         Action exitApplication,
         Action<TimeSpan> onRefreshIntervalSelected,
         Action<double> onOpacitySelected,
         Action<bool> onStartWithWindowsToggled,
-        Action<TrayIconColor> onColorSelected)
+        Action<TrayIconColor> onColorSelected,
+        Action<bool> onShowDecimalToggled)
     {
         this.showWindow = showWindow;
         this.exitApplication = exitApplication;
@@ -77,13 +79,13 @@ public sealed class TrayIconService : IDisposable
         refreshIntervalMenuItem.DropDownItems.Add(fiveMinuteMenuItem);
         refreshIntervalMenuItem.DropDownItems.Add(customIntervalMenuItem);
 
-        opacity100MenuItem = new ToolStripMenuItem("100% (Solid)", null, (_, _) => SelectOpacity(1.0));
+        opacity100MenuItem = new ToolStripMenuItem("100% (solid)", null, (_, _) => SelectOpacity(1.0));
         opacity90MenuItem = new ToolStripMenuItem("90%", null, (_, _) => SelectOpacity(0.90));
         opacity85MenuItem = new ToolStripMenuItem("85%", null, (_, _) => SelectOpacity(0.85));
         opacity75MenuItem = new ToolStripMenuItem("75%", null, (_, _) => SelectOpacity(0.75));
         opacity50MenuItem = new ToolStripMenuItem("50%", null, (_, _) => SelectOpacity(0.50));
         customOpacityMenuItem = new ToolStripMenuItem("Custom...", null, (_, _) => SelectCustomOpacity());
-        var opacityMenuItem = new ToolStripMenuItem("Transparency / Opacity");
+        var opacityMenuItem = new ToolStripMenuItem("Transparency / opacity");
         opacityMenuItem.DropDownItems.Add(opacity100MenuItem);
         opacityMenuItem.DropDownItems.Add(opacity90MenuItem);
         opacityMenuItem.DropDownItems.Add(opacity85MenuItem);
@@ -112,16 +114,30 @@ public sealed class TrayIconService : IDisposable
             }
         };
 
+        var showDecimalMenuItem = new ToolStripMenuItem("Show decimal digit")
+        {
+            CheckOnClick = true,
+            Checked = initialShowDecimal,
+        };
+        showDecimalMenuItem.Click += (sender, _) =>
+        {
+            if (sender is ToolStripMenuItem item)
+            {
+                onShowDecimalToggled(item.Checked);
+            }
+        };
+
         var menu = new ContextMenuStrip();
         menu.Items.Add(summaryMenuItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Open Dashboard (Usage & Bench)", null, (_, _) => DashboardWindow.ShowDashboard());
+        menu.Items.Add("Open dashboard (usage & bench)", null, (_, _) => DashboardWindow.ShowDashboard());
+        menu.Items.Add("Open card", null, (_, _) => showWindow());
         menu.Items.Add(refreshIntervalMenuItem);
         menu.Items.Add(opacityMenuItem);
         menu.Items.Add(colorMenuItem);
+        menu.Items.Add(showDecimalMenuItem);
         menu.Items.Add(startWithWindowsMenuItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Open Card", null, (_, _) => showWindow());
         menu.Items.Add("Exit", null, (_, _) => exitApplication());
 
         notifyIcon = new NotifyIcon

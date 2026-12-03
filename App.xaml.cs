@@ -36,6 +36,7 @@ public partial class App : System.Windows.Application
             CurrentOpacity = userSettings.WindowOpacity,
         };
         var viewModel = mainWindow.ViewModel;
+        viewModel.ShowDecimal = userSettings.ShowDecimal;
 
         // 2. Try to load cached usage so startup displays last-known numbers instantly (< 1ms).
         var cachedSnapshot = UsageCache.TryLoad();
@@ -53,6 +54,7 @@ public partial class App : System.Windows.Application
             initialOpacity: userSettings.WindowOpacity,
             initialStartWithWindows: userSettings.StartWithWindows,
             initialColor: userSettings.TrayColor,
+            initialShowDecimal: userSettings.ShowDecimal,
             showWindow: () =>
             {
                 var isRunning = CursorProcessService.IsCursorOrAgentRunning();
@@ -88,6 +90,13 @@ public partial class App : System.Windows.Application
             {
                 userSettings.TrayColor = color;
                 userSettings.Save();
+            },
+            onShowDecimalToggled: enabled =>
+            {
+                viewModel.ShowDecimal = enabled;
+                userSettings.ShowDecimal = enabled;
+                userSettings.Save();
+                trayIconService?.UpdateAmount(viewModel.IconText, viewModel.SummaryText, isPaused: viewModel.IsMonitoringPaused);
             });
 
         // 4. Periodic usage pull timer (e.g. every 1 or 5 minutes while active)

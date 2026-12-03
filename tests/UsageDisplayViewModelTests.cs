@@ -190,9 +190,12 @@ public sealed class UsageDisplayViewModelTests
         viewModel.ApplyUsage(15.00m, 550m);
 
         Assert.True(viewModel.IsInitialized);
-        Assert.Equal("15.0", viewModel.IconText);
+        Assert.Equal("15", viewModel.IconText);
         Assert.Equal("$15.00", viewModel.AmountText);
         Assert.Equal("$15.00 / $550", viewModel.SummaryText);
+
+        viewModel.ShowDecimal = true;
+        Assert.Equal("15.0", viewModel.IconText);
 
         viewModel.ApplyUsage(0.45m, 550m);
         Assert.Equal("0.5", viewModel.IconText);
